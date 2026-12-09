@@ -27,6 +27,7 @@ export const resendAdapter: ProviderAdapter = {
     supportsListUnsubscribe: true,
     supportsTags: true,
     supportsBatching: false,
+    supportsBulkMarketing: true,
     documentedDailyQuota: null,
     quotaSource: 'user_configured',
     notes: [

@@ -44,6 +44,12 @@ export interface Env {
   AWS_SES_ACCESS_KEY_ID?: string;
   AWS_SES_SECRET_ACCESS_KEY?: string;
   AWS_SES_REGION?: string;
+  /** Microsoft Graph (Entra app registration) — Graph transport. */
+  MS_CLIENT_ID?: string;
+  MS_CLIENT_SECRET?: string;
+  /** Microsoft 365 / Outlook SMTP AUTH — SMTP transport. */
+  MS_SMTP_USERNAME?: string;
+  MS_SMTP_PASSWORD?: string;
   /** Optional inbound webhook signing secrets. */
   BREVO_WEBHOOK_SECRET?: string;
   MAILJET_WEBHOOK_SECRET?: string;

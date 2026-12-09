@@ -545,7 +545,13 @@ async function deliverOne(
       tags: [campaign.id],
       correlationId: recipient.id,
     },
-    { requestId: options.requestId, fetchImpl: options.fetchImpl },
+    {
+      requestId: options.requestId,
+      fetchImpl: options.fetchImpl,
+      // Campaign purpose decides provider eligibility: `marketing` never
+      // routes through Microsoft 365 (see dispatcher.selectProvider).
+      purpose: campaign.purpose === 'transactional' ? 'transactional' : 'marketing',
+    },
   );
 
   const now = nowIso();

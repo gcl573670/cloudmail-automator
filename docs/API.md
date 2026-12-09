@@ -418,6 +418,7 @@ plus any key present in `customFields`.
 { "id": "uuid", "name": "…", "subject": "…", "templateId": "uuid",
   "templateName": "…", "listIds": ["uuid"], "lists": [ { "id", "name" } ],
   "senderName": "…", "senderEmail": "…", "replyTo": "…" | null,
+  "purpose": "marketing",
   "status": "draft", "scheduledAt": null, "startedAt": null, "completedAt": null,
   "pausedAt": null, "cancelReason": null, "errorMessage": null,
   "totalRecipients": 0, "sentCount": 0, "failedCount": 0, "skippedCount": 0,
@@ -426,6 +427,12 @@ plus any key present in `customFields`.
 ```
 
 Statuses: `draft | scheduled | queued | processing | paused | completed | failed | cancelled`.
+
+`purpose`: `marketing | transactional` — decides which providers may carry the
+campaign. It defaults to `marketing` (conservative), and `marketing` campaigns
+are **never** routed through the Microsoft 365 provider, which only accepts
+transactional correspondence and business notifications
+(see [docs/MICROSOFT.md](./MICROSOFT.md)).
 
 ### Endpoints (all authenticated; mutating ones need CSRF)
 
@@ -456,9 +463,14 @@ Statuses: `draft | scheduled | queued | processing | paused | completed | failed
   "senderName": "Acme",
   "senderEmail": "news@acme.example",
   "replyTo": "support@acme.example",
+  "purpose": "marketing",
   "idempotencyKey": "client-generated-optional-uuid",
 }
 ```
+
+`purpose` is optional and defaults to `"marketing"`. `PATCH /api/campaigns/:id`
+accepts `{ purpose }` as well; an unreadable/absent value is always treated as
+`marketing`.
 
 Validation before activation:
 
@@ -494,14 +506,48 @@ Duplicate activation → `409 { code: "conflict" }` (idempotency guard).
   "sentToday": 42,
   "sentThisMonth": 900,
   "remainingToday": 258,
+  "throttleUntil": null,
+  "throttleReason": null,
+  "verifiedAt": null,
 }
 ```
+
+- `throttleUntil` / `throttleReason` — active provider-specific throttle
+  window (`rate_limited`, `quota_exceeded`, `policy_blocked`). Microsoft rows
+  use it for Graph/SMTP throttling and for enforcement holds.
+- `verifiedAt` — when the Microsoft pre-activation verification last passed
+  (`null` for every other provider).
 
 - `GET /api/providers`
 - `PATCH /api/providers/:id` `{ enabled?, priority?, dailyLimit?, monthlyLimit?,
 rateLimitPerMinute?, config? }`
+  - Microsoft config is validated (`config.transport`, `config.authMode`,
+    `config.accountType`, `config.mailbox`, `config.tenantId`,
+    `config.fromAddress`, `config.referenceLimits`); client-supplied
+    `microsoftVerification` / `oauth` are ignored — both are server-managed.
+  - `enabled: true` on the Microsoft row without a passing verification newer
+    than 30 days → `409 { code: "conflict", details: { "code":
+"requiresVerification" } }`.
+  - Changing `transport`, `authMode`, `accountType`, `mailbox` or
+    `fromAddress` clears the stored verification and `verifiedAt`.
 - `POST /api/providers/:id/health` → performs a credential/capability check →
   `{ "ok": true, "data": { "healthStatus": "healthy", "detail": "…" } }`
+
+### Microsoft 365 endpoints (auth + CSRF except the callback)
+
+| Method & path                                  | Notes                                                                                                                                                                                                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/providers/:id/verify`               | runs the pre-activation checklist → `{ verification }`                                                                                                                                                                                                                    |
+| `POST /api/providers/:id/microsoft/connect`    | starts OAuth 2.0 → `{ authorizeUrl, redirectUri, expiresInSeconds }`                                                                                                                                                                                                      |
+| `GET  /api/providers/microsoft/callback`       | OAuth redirect target; **public by design** — the single-use `state` is the CSRF proof. Redirects `302` to `/#/providers?microsoft=<result>` (`connected`, `state_invalid`, `missing_code`, `auth:<kind>`, `error:<description>`, `connect_failed`, `provider_not_found`) |
+| `POST /api/providers/:id/microsoft/disconnect` | deletes tokens, voids verification → `{ disconnected: true }`                                                                                                                                                                                                             |
+
+`POST /api/providers/:id/verify` → `{ verification: { passed, verifiedAt,
+detectedAccountType, accountHint, checks: [{ id, label, status, detail }] } }`
+with `status ∈ pass | fail | manual | skipped` — `manual` marks a check that
+needs a human decision (admin consent, admin-center restriction state) and is
+never counted as a pass.
+
 - `GET /api/providers/capacity` →
 
 ```jsonc
@@ -518,13 +564,63 @@ rateLimitPerMinute?, config? }`
     "estimatedMonthlyCostUsd": 0,
     "providers": [
       {
+        "id": "uuid",
         "slug": "brevo",
+        "name": "Brevo",
         "enabled": true,
-        "verifiedDailyCapacity": 300,
+        "hasCredential": true,
+        "healthStatus": "healthy",
+        "dailyLimit": 300,
+        "sentToday": 42,
         "remainingToday": 258,
-        "estimatedMonthlyCostUsd": 0,
+        "monthlyLimit": 9000,
+        "sentThisMonth": 900,
+        "remainingThisMonth": 8100,
+        "rateLimitPerMinute": 30,
+        "availableToday": 258,
+        "capacitySource": "local_limit",
+        "referenceLimits": null,
+        "throttleUntil": null,
+        "throttleReason": null,
+        "verifiedAt": null,
+      },
+      {
+        "id": "uuid",
+        "slug": "microsoft",
+        "name": "Microsoft 365",
+        "enabled": true,
+        "hasCredential": true,
+        "healthStatus": "unknown",
+        "dailyLimit": 300,
+        "sentToday": 10,
+        "remainingToday": 290,
+        "availableToday": 290,
+        "capacitySource": "local_limit",
+        "referenceLimits": {
+          "accountType": "m365_business",
+          "label": "Microsoft 365 Business / Exchange Online (work or school)",
+          "dailyRecipients": 10000,
+          "recipientsPerMessage": 500,
+          "messagesPerMinute": 30,
+          "nonRelationshipDailyRecipients": null,
+          "tenantWideExternalLimit": true,
+          "source": "Microsoft Learn — \"Exchange Online limits\"",
+          "notes": ["…"],
+        },
+        "throttleUntil": null,
+        "throttleReason": null,
+        "verifiedAt": "2026-12-01T09:00:00.000Z",
       },
     ],
+    "microsoftAggregate": {
+      "providerCount": 1,
+      "configuredCeiling": 300,
+      "sentToday": 10,
+      "remaining": 290,
+      "holdActive": false,
+      "holdUntil": null,
+      "holdReason": null,
+    },
     "notes": [
       "Verified capacity is the sum of configured local safety limits for enabled providers.",
     ],
@@ -534,6 +630,12 @@ rateLimitPerMinute?, config? }`
 
 `verifiedCapacity` is **never** larger than the sum of configured/verified
 limits — the API reports a shortfall instead of promising volume.
+
+`referenceLimits` is Microsoft-only context: documented figures for the
+account type. They are **never** added to `verifiedCapacity`, and
+`microsoftAggregate` reports the shared ceiling of all enabled Microsoft
+accounts (never their sum) plus any active enforcement hold — Microsoft
+accounts are not rotated past limits or holds.
 
 ---
 

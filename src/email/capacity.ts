@@ -1,6 +1,14 @@
 import type { Env } from '../env';
 import { getSettings, type AppSettings } from '../database/settings';
-import { listProviders, totalSentOnDay, totalSentInMonth, type ProviderView } from './providerRepo';
+import {
+  listProviders,
+  totalSentOnDay,
+  totalSentInMonth,
+  sentTodayForProviders,
+  type ProviderView,
+} from './providerRepo';
+import { isMicrosoftSlug } from './registry';
+import { referenceLimitsFor, type MicrosoftReferenceLimits } from '../microsoft/accountTypes';
 import { monthIso, todayIso } from '../lib/ids';
 
 export interface ProviderCapacity {
@@ -24,6 +32,32 @@ export interface ProviderCapacity {
    */
   availableToday: number;
   capacitySource: 'local_limit' | 'documented_quota' | 'unknown';
+  /**
+   * Microsoft only: the documented limits for this account type, shown for
+   * context. NEVER added to `verifiedCapacity` — a local `dailyLimit` is
+   * still the only thing that makes a provider count as capacity.
+   */
+  referenceLimits: MicrosoftReferenceLimits | null;
+  /** Active provider-specific throttle window, if any. */
+  throttleUntil: string | null;
+  throttleReason: string | null;
+  verifiedAt: string | null;
+}
+
+/**
+ * Aggregate view of every enabled Microsoft provider. Multiple Microsoft
+ * accounts are never rotated to multiply throughput: the effective ceiling is
+ * the most conservative configured Microsoft daily limit, and an enforcement
+ * hold on any Microsoft account stops all of them.
+ */
+export interface MicrosoftAggregate {
+  providerCount: number;
+  configuredCeiling: number | null;
+  sentToday: number;
+  remaining: number | null;
+  holdActive: boolean;
+  holdUntil: string | null;
+  holdReason: string | null;
 }
 
 export interface CapacityReport {
@@ -41,6 +75,11 @@ export interface CapacityReport {
   emergencyStop: boolean;
   globalPause: boolean;
   providers: ProviderCapacity[];
+  /**
+   * `null` when no Microsoft provider is enabled. Reference limits are
+   * displayed but never counted as capacity (see {@link ProviderCapacity}).
+   */
+  microsoftAggregate: MicrosoftAggregate | null;
   notes: string[];
 }
 
@@ -91,6 +130,14 @@ export async function buildCapacityReport(
         ? null
         : Math.max(0, provider.monthlyLimit - provider.sentThisMonth);
 
+    const config = provider.config as Record<string, unknown>;
+    const referenceLimits = isMicrosoftSlug(provider.slug)
+      ? referenceLimitsFor(
+          (config.accountType as never) ?? null,
+          (config.referenceLimits as never) ?? null,
+        )
+      : null;
+
     capacities.push({
       id: provider.id,
       slug: provider.slug,
@@ -107,6 +154,10 @@ export async function buildCapacityReport(
       rateLimitPerMinute: provider.rateLimitPerMinute,
       availableToday: available,
       capacitySource: source,
+      referenceLimits,
+      throttleUntil: provider.throttleUntil,
+      throttleReason: provider.throttleReason,
+      verifiedAt: provider.verifiedAt,
     });
 
     if (!provider.enabled) {
@@ -116,6 +167,18 @@ export async function buildCapacityReport(
     } else if (provider.dailyLimit === null) {
       notes.push(
         `${provider.name} has no local daily limit configured, so it is excluded from verified capacity.`,
+      );
+    }
+
+    if (referenceLimits && referenceLimits.dailyRecipients !== null) {
+      notes.push(
+        `${provider.name}: the documented ${referenceLimits.dailyRecipients.toLocaleString()} recipients/day ` +
+          `for "${referenceLimits.label}" is a reference limit, not available capacity — set a local daily limit to count it.`,
+      );
+    }
+    if (provider.throttleUntil && Date.parse(provider.throttleUntil) > Date.now()) {
+      notes.push(
+        `${provider.name} is throttled until ${provider.throttleUntil} (${provider.throttleReason ?? 'provider limit'}).`,
       );
     }
   }
@@ -132,6 +195,55 @@ export async function buildCapacityReport(
 
   const remainingToday = Math.max(0, cfg.targetDailyLimit - usedToday);
   const shortfall = Math.max(0, cfg.targetDailyLimit - verifiedCapacity);
+
+  // --- Microsoft aggregate (no account rotation) ---------------------------
+  const microsoftRows = providers.filter((provider) => isMicrosoftSlug(provider.slug));
+  let microsoftAggregate: MicrosoftAggregate | null = null;
+  if (microsoftRows.length > 0) {
+    const configuredLimits = microsoftRows
+      .filter((provider) => provider.enabled)
+      .map((provider) => provider.dailyLimit)
+      .filter((value): value is number => value !== null && value > 0);
+    const ceiling = configuredLimits.length > 0 ? Math.min(...configuredLimits) : null;
+    const sentToday = await sentTodayForProviders(
+      env.DB,
+      microsoftRows.map((provider) => provider.id),
+    );
+
+    // An enforcement hold on ANY Microsoft account holds ALL of them.
+    const now = Date.now();
+    const hold =
+      microsoftRows
+        .filter(
+          (provider) =>
+            provider.throttleUntil !== null &&
+            Date.parse(provider.throttleUntil) > now &&
+            (provider.throttleReason === 'policy_blocked' ||
+              provider.throttleReason === 'quota_exceeded'),
+        )
+        .sort((a, b) => Date.parse(b.throttleUntil!) - Date.parse(a.throttleUntil!))[0] ?? null;
+
+    microsoftAggregate = {
+      providerCount: microsoftRows.length,
+      configuredCeiling: ceiling,
+      sentToday,
+      remaining: ceiling === null ? null : Math.max(0, ceiling - sentToday),
+      holdActive: hold !== null,
+      holdUntil: hold?.throttleUntil ?? null,
+      holdReason: hold?.throttleReason ?? null,
+    };
+
+    notes.push(
+      `Microsoft 365: ${microsoftRows.length} account(s) share one aggregate ceiling ` +
+        `(most conservative configured limit = ${ceiling === null ? 'none configured' : ceiling.toLocaleString()}). ` +
+        'Microsoft accounts are never rotated to continue past a limit or enforcement hold.',
+    );
+    if (hold) {
+      notes.push(
+        `Microsoft enforcement hold active (${hold.throttleReason}) until ${hold.throttleUntil}: all Microsoft sending is paused.`,
+      );
+    }
+  }
 
   if (shortfall > 0) {
     notes.push(
@@ -163,6 +275,7 @@ export async function buildCapacityReport(
     emergencyStop: cfg.emergencyStop,
     globalPause: cfg.globalPause,
     providers: capacities,
+    microsoftAggregate,
     notes: [...new Set(notes)],
   };
 }

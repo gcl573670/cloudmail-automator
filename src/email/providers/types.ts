@@ -8,6 +8,18 @@
  * engine can distinguish "provider told us" from "we configured".
  */
 
+import type { Env } from '../../env';
+
+/**
+ * What the message is for. Providers can refuse bulk marketing (Microsoft 365
+ * does: its acceptable-use policy is for correspondence and notifications,
+ * not newsletters), so the router needs to know before it picks a provider.
+ *
+ * Defaults to the conservative value (`marketing`) everywhere: a message
+ * whose purpose is unknown never reaches a provider that forbids marketing.
+ */
+export type MessagePurpose = 'transactional' | 'marketing';
+
 export interface OutboundMessage {
   to: string;
   toName?: string;
@@ -63,6 +75,13 @@ export interface ProviderCapabilities {
   supportsTags: boolean;
   supportsBatching: boolean;
   /**
+   * `false` when the provider's acceptable-use policy does not permit bulk
+   * marketing sends (Microsoft 365). The router excludes such providers from
+   * campaigns whose purpose is `marketing` — newsletters go to providers that
+   * explicitly support bulk marketing email.
+   */
+  supportsBulkMarketing?: boolean;
+  /**
    * Published free-plan daily sending limit from the provider's official
    * documentation, when one exists. `null` means "not published / unknown" —
    * the system must then rely on configured local safety limits only.
@@ -80,6 +99,26 @@ export interface HealthCheckContext {
   region?: string;
   fetchImpl?: typeof fetch;
   config?: Record<string, unknown>;
+  /**
+   * Runtime environment. Only needed by adapters that must read or write
+   * runtime state (Microsoft stores/refreshes OAuth tokens in D1).
+   */
+  env?: Env;
+  /** Provider row id (Microsoft uses it as the OAuth token storage key). */
+  providerId?: string;
+  /**
+   * Test seam: replaces the `cloudflare:sockets` SMTP session factory so the
+   * SMTP transport can be exercised without opening a socket.
+   */
+  smtpFactory?: () => Promise<SmtpSessionLike>;
+}
+
+/** Structural type of an SMTP session (see src/microsoft/smtp.ts). */
+export interface SmtpSessionLike {
+  readLine(): Promise<string>;
+  write(data: string): Promise<void>;
+  startTls(): Promise<void>;
+  close(): Promise<void>;
 }
 
 export interface SendContext extends HealthCheckContext {

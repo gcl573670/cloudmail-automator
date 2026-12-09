@@ -75,6 +75,12 @@ const createSchema = z.object({
   senderName: z.string().trim().min(1, 'Sender name is required.').max(200),
   senderEmail: z.string().trim().min(1, 'Sender email is required.').max(320),
   replyTo: z.string().trim().max(320).nullish(),
+  /**
+   * What the campaign is for. Defaults to the conservative value: `marketing`
+   * campaigns are never routed through Microsoft 365 (whose acceptable-use
+   * policy covers correspondence and business notifications only).
+   */
+  purpose: z.enum(['transactional', 'marketing']).default('marketing'),
   idempotencyKey: z.string().min(8).max(200).optional(),
 });
 
@@ -89,6 +95,7 @@ campaignRoutes.post('/', async (c) => {
     senderName: body.senderName,
     senderEmail: body.senderEmail,
     replyTo: body.replyTo ?? null,
+    purpose: body.purpose,
     idempotencyKey: body.idempotencyKey ?? null,
     createdBy: getAuth(c).user.id,
   });
@@ -99,7 +106,7 @@ campaignRoutes.post('/', async (c) => {
     action: 'campaign.created',
     targetType: 'campaign',
     targetId: campaign.id,
-    metadata: { name: campaign.name, listIds: campaign.listIds },
+    metadata: { name: campaign.name, listIds: campaign.listIds, purpose: campaign.purpose },
     ipAddress: clientIp(c),
   });
 
@@ -130,6 +137,7 @@ const patchSchema = z.object({
   senderName: z.string().trim().min(1).max(200).optional(),
   senderEmail: z.string().trim().min(1).max(320).optional(),
   replyTo: z.string().trim().max(320).nullish(),
+  purpose: z.enum(['transactional', 'marketing']).optional(),
   scheduledAt: z.string().datetime({ offset: true }).nullish(),
 });
 
@@ -145,6 +153,7 @@ campaignRoutes.patch('/:id', async (c) => {
     senderName: body.senderName,
     senderEmail: body.senderEmail,
     replyTo: body.replyTo === undefined ? undefined : body.replyTo,
+    purpose: body.purpose,
     scheduledAt: body.scheduledAt === undefined ? undefined : body.scheduledAt,
   });
 
@@ -304,7 +313,13 @@ campaignRoutes.post('/:id/test', async (c) => {
       text: preview.text,
       correlationId: `test:${campaign.id}`,
     },
-    { recordUsage: false, requestId: c.get('requestId') },
+    {
+      recordUsage: false,
+      requestId: c.get('requestId'),
+      // A test send carries the campaign's purpose so it can never reach a
+      // provider the campaign itself is not allowed to use.
+      purpose: campaign.purpose === 'transactional' ? 'transactional' : 'marketing',
+    },
   );
 
   if (!result.ok) {

@@ -4,6 +4,7 @@ import { nowIso, todayIso } from '../lib/ids';
 import { getSettings } from '../database/settings';
 import { purgeExpiredSessions } from '../security/session';
 import { purgeExpiredRateLimits } from '../security/rateLimit';
+import { purgeExpiredOAuthStates } from '../microsoft/tokens';
 import {
   activateCampaign,
   processQueue,
@@ -178,6 +179,8 @@ export interface CleanupJobResult {
   webhookEvents: number;
   deliveryLogs: number;
   staleRuns: number;
+  /** Expired single-use Microsoft OAuth state values. */
+  oauthStates: number;
 }
 
 /** Daily housekeeping. Never deletes data that compliance requires. */
@@ -186,6 +189,7 @@ export async function cleanupJob(env: Env): Promise<CleanupJobResult> {
 
   const sessions = await purgeExpiredSessions(env);
   const rateLimits = await purgeExpiredRateLimits(env.DB);
+  const oauthStates = await purgeExpiredOAuthStates(env);
 
   // Cron rows older than 14 days.
   const cronCutoff = new Date(Date.now() - 14 * 24 * 60 * 60_000).toISOString();
@@ -220,6 +224,7 @@ export async function cleanupJob(env: Env): Promise<CleanupJobResult> {
   return {
     sessions,
     rateLimits,
+    oauthStates,
     cronExecutions: cronRes.meta?.changes ?? 0,
     webhookEvents: webhookRes.meta?.changes ?? 0,
     deliveryLogs: logRes.meta?.changes ?? 0,

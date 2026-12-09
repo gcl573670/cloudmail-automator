@@ -41,6 +41,7 @@ export const sesAdapter: ProviderAdapter = {
     supportsListUnsubscribe: true,
     supportsTags: false,
     supportsBatching: false,
+    supportsBulkMarketing: true,
     documentedDailyQuota: null,
     quotaSource: 'provider_reported',
     notes: [

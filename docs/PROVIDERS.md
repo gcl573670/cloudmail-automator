@@ -12,16 +12,35 @@ never performs a real send.
 
 ## Supported providers
 
-| Slug      | Adapter                | Send endpoint                                | Health check            | Credential secret(s)                                                |
-| --------- | ---------------------- | -------------------------------------------- | ----------------------- | ------------------------------------------------------------------- |
-| `brevo`   | Brevo (Sendinblue)     | `POST https://api.brevo.com/v3/smtp/email`   | `GET /v3/account`       | `BREVO_API_KEY`                                                     |
-| `resend`  | Resend                 | `POST https://api.resend.com/emails`         | `GET /api_keys`         | `RESEND_API_KEY`                                                    |
-| `mailjet` | Mailjet                | `POST https://api.mailjet.com/v3.1/send`     | `GET /v3/account`       | `MAILJET_API_KEY`, `MAILJET_SECRET_KEY`                             |
-| `smtp2go` | SMTP2GO                | `POST https://api.smtp2go.com/v3/send/email` | account endpoint        | `SMTP2GO_API_KEY`                                                   |
-| `ses`     | Amazon SES (v2, SigV4) | `POST …/v2/email/outbound-emails`            | `GET /v2/email/account` | `AWS_SES_ACCESS_KEY_ID`, `AWS_SES_SECRET_ACCESS_KEY` (+ region var) |
+| Slug        | Adapter                           | Send endpoint                                                      | Health check              | Credential secret(s)                                                                       |
+| ----------- | --------------------------------- | ------------------------------------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------ |
+| `brevo`     | Brevo (Sendinblue)                | `POST https://api.brevo.com/v3/smtp/email`                         | `GET /v3/account`         | `BREVO_API_KEY`                                                                            |
+| `resend`    | Resend                            | `POST https://api.resend.com/emails`                               | `GET /api_keys`           | `RESEND_API_KEY`                                                                           |
+| `mailjet`   | Mailjet                           | `POST https://api.mailjet.com/v3.1/send`                           | `GET /v3/account`         | `MAILJET_API_KEY`, `MAILJET_SECRET_KEY`                                                    |
+| `smtp2go`   | SMTP2GO                           | `POST https://api.smtp2go.com/v3/send/email`                       | account endpoint          | `SMTP2GO_API_KEY`                                                                          |
+| `ses`       | Amazon SES (v2, SigV4)            | `POST …/v2/email/outbound-emails`                                  | `GET /v2/email/account`   | `AWS_SES_ACCESS_KEY_ID`, `AWS_SES_SECRET_ACCESS_KEY` (+ region var)                        |
+| `microsoft` | Microsoft 365 (Graph / SMTP AUTH) | `POST https://graph.microsoft.com/v1.0/me/sendMail` or SMTP `DATA` | Graph `/me`, or SMTP AUTH | `MS_CLIENT_ID`, `MS_CLIENT_SECRET` (Graph) · `MS_SMTP_USERNAME`, `MS_SMTP_PASSWORD` (SMTP) |
 
-All five rows are seeded by `migrations/0007_seed_providers.sql`, **disabled**,
-with `daily_limit = NULL`.
+All six rows are seeded disabled with `daily_limit = NULL` (`migrations/0007_seed_providers.sql`
+and `migrations/0009_microsoft_provider.sql`).
+
+### Microsoft 365 is different
+
+Microsoft is the one provider with extra activation rules — read
+**[docs/MICROSOFT.md](./MICROSOFT.md)** before enabling it. In short:
+
+- **Purpose gating** — campaigns carry a `purpose`
+  (`marketing` | `transactional`, default `marketing`). `marketing` campaigns
+  are never routed through Microsoft 365; only `supportsBulkMarketing`
+  providers (the other five) may carry them.
+- **Pre-activation verification** — `POST /api/providers/:id/verify` must pass
+  (within 30 days) before `enabled: true` is accepted; changing the identity
+  voids it.
+- **No account rotation** — Microsoft accounts share one aggregate ceiling and
+  an enforcement hold on any of them pauses all of them.
+- **Reference limits ≠ capacity** — the documented 10,000 / 5,000 / unpublished
+  daily figures are shown as `referenceLimits` context and never counted in
+  `verifiedCapacity`; set a local `dailyLimit` to count capacity.
 
 ## Enabling a provider
 
@@ -35,6 +54,11 @@ with `daily_limit = NULL`.
    - `rateLimitPerMinute` — optional per-minute throttle
 3. Verify with **Run health check** (`POST /api/providers/:id/health`).
 
+Microsoft additionally requires `POST /api/providers/:id/verify` to have passed
+in the last 30 days before `enabled: true` is accepted (HTTP 409,
+`details.code = "requiresVerification"`) — see
+[docs/MICROSOFT.md](./MICROSOFT.md).
+
 ## Quota philosophy: unknown capacity is zero capacity
 
 `GET /api/providers/capacity` returns:
@@ -46,6 +70,11 @@ with `daily_limit = NULL`.
   prominently
 - per-provider `availableToday`, `remainingToday`, `capacitySource` ∈
   `{local_limit, documented_quota, unknown}` and human-readable `notes`
+- Microsoft rows additionally expose `referenceLimits` (documented figures for
+  the account type — context only, never counted) plus `throttleUntil` /
+  `throttleReason`, and the report carries `microsoftAggregate`
+  (`configuredCeiling`, `remaining`, `holdActive`, `holdReason`) for all
+  enabled Microsoft accounts combined
 
 Rules enforced by `src/email/capacity.ts`:
 

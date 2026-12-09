@@ -46,16 +46,18 @@ Migrations are idempotent where possible (`IF NOT EXISTS`); `0008` contains
 Never commit secrets. Set them with `wrangler secret put <NAME>` (or the
 dashboard → Workers → Settings → Variables and Secrets):
 
-| Secret                                                                 | Required        | Purpose                                                |
-| ---------------------------------------------------------------------- | --------------- | ------------------------------------------------------ |
-| `SESSION_SECRET`                                                       | yes             | Signs session cookies, CSRF tokens, unsubscribe tokens |
-| `CRON_SECRET`                                                          | yes             | Bearer token for `/api/cron/*`                         |
-| `SETUP_ADMIN_TOKEN`                                                    | yes (first run) | Gates creation of the first administrator              |
-| `BREVO_API_KEY`                                                        | per provider    | Provider credential — see docs/PROVIDERS.md            |
-| `MAILJET_API_KEY` / `MAILJET_SECRET_KEY`                               | per provider    | Mailjet API + webhook secret                           |
-| `RESEND_API_KEY`, `SMTP2GO_API_KEY`                                    | per provider    | Provider credentials                                   |
-| `AWS_SES_ACCESS_KEY_ID`, `AWS_SES_SECRET_ACCESS_KEY`, `AWS_SES_REGION` | optional        | Amazon SES (paid)                                      |
-| `BREVO_WEBHOOK_SECRET`                                                 | optional        | Verifies Brevo delivery webhooks                       |
+| Secret                                                                 | Required        | Purpose                                                         |
+| ---------------------------------------------------------------------- | --------------- | --------------------------------------------------------------- |
+| `SESSION_SECRET`                                                       | yes             | Signs session cookies, CSRF tokens, unsubscribe tokens          |
+| `CRON_SECRET`                                                          | yes             | Bearer token for `/api/cron/*`                                  |
+| `SETUP_ADMIN_TOKEN`                                                    | yes (first run) | Gates creation of the first administrator                       |
+| `BREVO_API_KEY`                                                        | per provider    | Provider credential — see docs/PROVIDERS.md                     |
+| `MAILJET_API_KEY` / `MAILJET_SECRET_KEY`                               | per provider    | Mailjet API + webhook secret                                    |
+| `RESEND_API_KEY`, `SMTP2GO_API_KEY`                                    | per provider    | Provider credentials                                            |
+| `AWS_SES_ACCESS_KEY_ID`, `AWS_SES_SECRET_ACCESS_KEY`, `AWS_SES_REGION` | optional        | Amazon SES (paid)                                               |
+| `MS_CLIENT_ID`, `MS_CLIENT_SECRET`                                     | optional        | Entra app for Microsoft 365 Graph/OAuth — see docs/MICROSOFT.md |
+| `MS_SMTP_USERNAME`, `MS_SMTP_PASSWORD`                                 | optional        | Microsoft 365 SMTP AUTH transport credentials                   |
+| `BREVO_WEBHOOK_SECRET`                                                 | optional        | Verifies Brevo delivery webhooks                                |
 
 Generate strong values:
 
@@ -102,8 +104,13 @@ Repository secrets to configure for deployment:
 3. Add a provider credential (`wrangler secret put BREVO_API_KEY`), enable the
    provider in **Providers**, set its **local daily limit** to match your
    account tier — until you do, its verified capacity is `0`.
-4. Configure cron (docs/CRON.md).
-5. Rotate and then remove `SETUP_ADMIN_TOKEN` once the admin exists.
+4. Optional — Microsoft 365: register an Entra app, set `MS_CLIENT_ID` /
+   `MS_CLIENT_SECRET`, configure the provider row, connect the account, run
+   **Run verification** and only then enable it. The redirect URI must be
+   `https://<your-worker>/api/providers/microsoft/callback`. Full walkthrough:
+   docs/MICROSOFT.md.
+5. Configure cron (docs/CRON.md).
+6. Rotate and then remove `SETUP_ADMIN_TOKEN` once the admin exists.
 
 ## 6. Free-plan operational limits
 

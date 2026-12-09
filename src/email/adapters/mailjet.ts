@@ -37,6 +37,7 @@ export const mailjetAdapter: ProviderAdapter = {
     supportsListUnsubscribe: true,
     supportsTags: false,
     supportsBatching: true,
+    supportsBulkMarketing: true,
     documentedDailyQuota: null,
     quotaSource: 'user_configured',
     notes: [

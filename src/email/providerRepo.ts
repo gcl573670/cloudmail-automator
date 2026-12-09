@@ -2,7 +2,7 @@ import { all, first, run, type SqlParam } from '../database/db';
 import { newId, nowIso, todayIso, monthIso } from '../lib/ids';
 import type { Env } from '../env';
 import type { HealthStatus } from './providers/types';
-import { PROVIDER_SECRETS, getAdapter } from './registry';
+import { secretsForProvider, getAdapter } from './registry';
 
 export interface ProviderRow {
   id: string;
@@ -19,6 +19,11 @@ export interface ProviderRow {
   last_health_at: string | null;
   last_health_detail: string | null;
   last_error: string | null;
+  /** Provider-specific throttle window (Microsoft throttling/enforcement). */
+  throttle_until: string | null;
+  throttle_reason: string | null;
+  /** When the pre-activation verification checklist last passed. */
+  verified_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -39,6 +44,10 @@ export interface ProviderView {
   lastHealthAt: string | null;
   lastHealthDetail: string | null;
   lastError: string | null;
+  /** Active provider-specific throttle window, if any. */
+  throttleUntil: string | null;
+  throttleReason: string | null;
+  verifiedAt: string | null;
   sentToday: number;
   sentThisMonth: number;
   remainingToday: number | null;
@@ -46,7 +55,7 @@ export interface ProviderView {
   updatedAt: string;
 }
 
-function parseConfig(value: string): Record<string, unknown> {
+export function parseConfig(value: string): Record<string, unknown> {
   try {
     return JSON.parse(value) as Record<string, unknown>;
   } catch {
@@ -77,6 +86,9 @@ export function toProviderView(
     lastHealthAt: row.last_health_at,
     lastHealthDetail: row.last_health_detail,
     lastError: row.last_error,
+    throttleUntil: row.throttle_until,
+    throttleReason: row.throttle_reason,
+    verifiedAt: row.verified_at,
     sentToday: usage.sentToday,
     sentThisMonth: usage.sentThisMonth,
     remainingToday,
@@ -91,8 +103,12 @@ export function readSecret(env: Env, name: string): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-export function providerHasCredential(env: Env, slug: string): boolean {
-  const names = PROVIDER_SECRETS[slug] ?? [];
+export function providerHasCredential(
+  env: Env,
+  slug: string,
+  config?: Record<string, unknown> | null,
+): boolean {
+  const names = secretsForProvider(slug, config);
   if (names.length === 0) return false;
   return names.every((name) => Boolean(readSecret(env, name)));
 }
@@ -103,9 +119,17 @@ export interface ResolvedCredentials {
   region?: string;
 }
 
-/** Resolves credentials for an adapter, or `null` when any is missing. */
-export function resolveCredentials(env: Env, slug: string): ResolvedCredentials | null {
-  const names = PROVIDER_SECRETS[slug] ?? [];
+/**
+ * Resolves credentials for an adapter, or `null` when any is missing.
+ * `config` matters for transport-dependent providers (Microsoft: Graph needs
+ * the Entra app registration, SMTP needs mailbox credentials).
+ */
+export function resolveCredentials(
+  env: Env,
+  slug: string,
+  config?: Record<string, unknown> | null,
+): ResolvedCredentials | null {
+  const names = secretsForProvider(slug, config);
   if (names.length === 0) return null;
   const first = readSecret(env, names[0]!);
   if (!first) return null;
@@ -174,7 +198,7 @@ export async function listProviders(db: D1Database, env: Env): Promise<ProviderV
   );
   return rows.map((row) => {
     const view = toProviderView(row, usage.get(row.id) ?? { sentToday: 0, sentThisMonth: 0 });
-    view.hasCredential = providerHasCredential(env, row.slug);
+    view.hasCredential = providerHasCredential(env, row.slug, view.config);
     return view;
   });
 }
@@ -199,7 +223,7 @@ export async function getProviderView(
   if (!row) return null;
   const usage = await usageSummary(db, [row.id]);
   const view = toProviderView(row, usage.get(row.id) ?? { sentToday: 0, sentThisMonth: 0 });
-  view.hasCredential = providerHasCredential(env, row.slug);
+  view.hasCredential = providerHasCredential(env, row.slug, view.config);
   return view;
 }
 
@@ -374,9 +398,48 @@ export async function runnableProviders(db: D1Database, env: Env): Promise<Runna
   const out: RunnableProvider[] = [];
   for (const row of rows) {
     if (!getAdapter(row.slug)) continue;
-    const credentials = resolveCredentials(env, row.slug);
+    const credentials = resolveCredentials(env, row.slug, parseConfig(row.config));
     if (!credentials) continue;
     out.push({ row, credentials });
   }
   return out;
+}
+
+/**
+ * Opens (or closes) a provider-specific throttle window.
+ *
+ * Microsoft uses this for two distinct purposes:
+ *   * `rate_limited`      — a short window honouring Retry-After (this row),
+ *   * `policy_blocked` /
+ *     `quota_exceeded`    — an enforcement hold (24h default). The router
+ *       treats these as a hold on ALL Microsoft providers, so the platform
+ *       never rotates to a second Microsoft account to continue sending.
+ */
+export async function setProviderThrottle(
+  db: D1Database,
+  id: string,
+  input: { untilIso: string | null; reason: string | null },
+): Promise<void> {
+  await run(
+    db,
+    `UPDATE providers SET throttle_until = ?, throttle_reason = ?, updated_at = ? WHERE id = ?`,
+    [input.untilIso, input.reason, nowIso(), id],
+  );
+}
+
+/** Sent counts for a set of provider ids on one day (Microsoft aggregate). */
+export async function sentTodayForProviders(
+  db: D1Database,
+  providerIds: string[],
+  day = todayIso(),
+): Promise<number> {
+  if (providerIds.length === 0) return 0;
+  const placeholders = providerIds.map(() => '?').join(', ');
+  const row = await first<{ sent: number }>(
+    db,
+    `SELECT COALESCE(SUM(sent_count), 0) AS sent FROM provider_usage
+      WHERE provider_id IN (${placeholders}) AND usage_day = ?`,
+    [...providerIds, day],
+  );
+  return row?.sent ?? 0;
 }

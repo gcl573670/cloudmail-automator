@@ -14,9 +14,24 @@ import { EmptyState } from '../components/EmptyState';
 import { LoadingBlock } from '../components/Spinner';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/Toast';
-import type { Campaign, MailingList, Paginated, Template } from '../lib/types';
+import type { Campaign, CampaignPurpose, MailingList, Paginated, Template } from '../lib/types';
 
 const STEPS = ['Details', 'Template', 'Lists', 'Sender', 'Review'] as const;
+
+const PURPOSE_OPTIONS: { value: CampaignPurpose; title: string; detail: string }[] = [
+  {
+    value: 'marketing',
+    title: 'Marketing / newsletter',
+    detail:
+      'Bulk promotional sends. Routed only through providers that accept bulk marketing email — never Microsoft 365.',
+  },
+  {
+    value: 'transactional',
+    title: 'Transactional / business notification',
+    detail:
+      'Receipts, account notices and correspondence to people who expect them. May use Microsoft 365 when connected.',
+  },
+];
 
 function generateKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -36,6 +51,7 @@ export default function CampaignWizardPage() {
   const [senderName, setSenderName] = useState('');
   const [senderEmail, setSenderEmail] = useState('');
   const [replyTo, setReplyTo] = useState('');
+  const [purpose, setPurpose] = useState<CampaignPurpose>('marketing');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [idempotencyKey] = useState(generateKey);
@@ -105,6 +121,7 @@ export default function CampaignWizardPage() {
         senderName: senderName.trim(),
         senderEmail: senderEmail.trim(),
         replyTo: replyTo.trim() || null,
+        purpose,
         idempotencyKey,
       });
       toast.success('Campaign created', 'It was saved as a draft — review it before sending.');
@@ -198,6 +215,36 @@ export default function CampaignWizardPage() {
                 placeholder="Hi {{first_name}}, our December offer is here"
               />
             </FormField>
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium text-slate-700">
+                What is this campaign for?
+              </legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {PURPOSE_OPTIONS.map((option) => (
+                  <label
+                    key={option.value}
+                    className={`cursor-pointer rounded-lg border p-3.5 transition ${
+                      purpose === option.value
+                        ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="purpose"
+                      value={option.value}
+                      checked={purpose === option.value}
+                      onChange={() => setPurpose(option.value)}
+                      className="sr-only"
+                    />
+                    <span className="block text-sm font-medium text-slate-900">{option.title}</span>
+                    <span className="mt-1 block text-xs leading-relaxed text-slate-500">
+                      {option.detail}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           </div>
         ) : null}
 
@@ -351,6 +398,17 @@ export default function CampaignWizardPage() {
                     selectedLists.reduce((sum, list) => sum + list.stats.subscribed, 0),
                   )}{' '}
                   subscribed recipients (approx.)
+                </span>
+              </dd>
+            </div>
+            <div className="flex items-start justify-between gap-4 py-3">
+              <dt className="text-slate-500">Purpose</dt>
+              <dd className="text-right font-medium text-slate-900">
+                {purpose === 'marketing' ? 'Marketing / newsletter' : 'Transactional'}
+                <span className="mt-1 block text-xs font-normal text-slate-500">
+                  {purpose === 'marketing'
+                    ? 'Never routed through Microsoft 365'
+                    : 'May use Microsoft 365 when connected'}
                 </span>
               </dd>
             </div>

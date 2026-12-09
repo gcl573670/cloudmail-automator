@@ -1,9 +1,12 @@
 import { all, first, run, type SqlParam } from '../database/db';
 import { newId, nowIso } from '../lib/ids';
 import { conflict, notFound, validationFailed } from '../lib/errors';
+import type { MessagePurpose } from '../email/providers/types';
 
 export type CampaignStatus =
   'draft' | 'scheduled' | 'queued' | 'processing' | 'paused' | 'completed' | 'failed' | 'cancelled';
+
+export type CampaignPurpose = MessagePurpose;
 
 export interface CampaignRow {
   id: string;
@@ -14,6 +17,8 @@ export interface CampaignRow {
   sender_name: string;
   sender_email: string;
   reply_to: string | null;
+  /** What the campaign is for; decides which providers may carry it. */
+  purpose: string;
   status: CampaignStatus;
   scheduled_at: string | null;
   started_at: string | null;
@@ -42,6 +47,8 @@ export interface CampaignView {
   senderName: string;
   senderEmail: string;
   replyTo: string | null;
+  /** `marketing` campaigns never route through Microsoft 365. */
+  purpose: CampaignPurpose;
   status: CampaignStatus;
   scheduledAt: string | null;
   startedAt: string | null;
@@ -79,6 +86,9 @@ export function toCampaignView(row: CampaignRow): CampaignView {
     senderName: row.sender_name,
     senderEmail: row.sender_email,
     replyTo: row.reply_to,
+    // Conservative default: an unreadable/absent purpose is treated as
+    // `marketing`, which excludes providers that forbid bulk marketing.
+    purpose: row.purpose === 'transactional' ? 'transactional' : 'marketing',
     status: row.status,
     scheduledAt: row.scheduled_at,
     startedAt: row.started_at,
@@ -203,6 +213,8 @@ export interface CreateCampaignInput {
   senderName: string;
   senderEmail: string;
   replyTo?: string | null;
+  /** Defaults to the conservative `marketing`. */
+  purpose?: CampaignPurpose;
   idempotencyKey?: string | null;
   createdBy?: string | null;
 }
@@ -268,8 +280,8 @@ export async function createCampaign(
       db,
       `INSERT INTO campaigns (
           id, name, subject, template_id, list_ids, sender_name, sender_email, reply_to,
-          status, idempotency_key, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`,
+          purpose, status, idempotency_key, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`,
       [
         id,
         input.name.trim(),
@@ -279,6 +291,7 @@ export async function createCampaign(
         input.senderName.trim(),
         input.senderEmail.trim(),
         input.replyTo?.trim() || null,
+        input.purpose === 'transactional' ? 'transactional' : 'marketing',
         input.idempotencyKey ?? null,
         input.createdBy ?? null,
         now,
@@ -311,6 +324,7 @@ export interface UpdateCampaignInput {
   senderName?: string;
   senderEmail?: string;
   replyTo?: string | null;
+  purpose?: CampaignPurpose;
   scheduledAt?: string | null;
 }
 
@@ -372,6 +386,10 @@ export async function updateCampaign(
   if (input.replyTo !== undefined) {
     sets.push('reply_to = ?');
     params.push(input.replyTo?.trim() || null);
+  }
+  if (input.purpose !== undefined) {
+    sets.push('purpose = ?');
+    params.push(input.purpose === 'transactional' ? 'transactional' : 'marketing');
   }
   if (input.scheduledAt !== undefined) {
     sets.push('scheduled_at = ?');

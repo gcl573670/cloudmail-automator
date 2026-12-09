@@ -77,6 +77,13 @@ export interface Template {
 export type CampaignStatus =
   'draft' | 'scheduled' | 'queued' | 'processing' | 'paused' | 'completed' | 'failed' | 'cancelled';
 
+/**
+ * What a campaign is for. `marketing` campaigns are never routed through
+ * Microsoft 365 (whose acceptable-use policy covers correspondence and
+ * business notifications), so the default is always explicit.
+ */
+export type CampaignPurpose = 'transactional' | 'marketing';
+
 export interface Campaign {
   id: string;
   name: string;
@@ -88,6 +95,7 @@ export interface Campaign {
   senderName: string;
   senderEmail: string;
   replyTo: string | null;
+  purpose: CampaignPurpose;
   status: CampaignStatus;
   scheduledAt: string | null;
   startedAt: string | null;
@@ -141,15 +149,76 @@ export interface Provider {
   sentToday: number;
   sentThisMonth: number;
   remainingToday: number | null;
+  /** Active provider-specific throttle window (Microsoft Graph/SMTP). */
+  throttleUntil: string | null;
+  throttleReason: string | null;
+  /** When the Microsoft pre-activation verification last passed. */
+  verifiedAt: string | null;
 }
 
+/** Documented Microsoft limits for an account type — reference only. */
+export interface MicrosoftReferenceLimits {
+  label: string;
+  dailyRecipients: number | null;
+  recipientsPerMessage: number | null;
+  messagesPerMinute: number | null;
+  nonRelationshipDailyRecipients: number | null;
+  tenantWideExternalLimit?: boolean;
+  notes: string[];
+}
+
+/** Aggregate view of all enabled Microsoft accounts (no rotation). */
+export interface MicrosoftAggregate {
+  providerCount: number;
+  configuredCeiling: number | null;
+  sentToday: number;
+  remaining: number | null;
+  holdActive: boolean;
+  holdUntil: string | null;
+  holdReason: string | null;
+}
+
+/** One pre-activation verification check. */
+export interface MicrosoftVerificationCheck {
+  id: string;
+  label: string;
+  status: 'pass' | 'fail' | 'manual' | 'skipped';
+  detail: string;
+}
+
+export interface MicrosoftVerification {
+  passed: boolean;
+  verifiedAt: string;
+  detectedAccountType: string | null;
+  accountHint: string | null;
+  checks: MicrosoftVerificationCheck[];
+}
+
+/**
+ * Mirrors `ProviderCapacity` from `src/email/capacity.ts` (docs/API.md).
+ * `availableToday` is the only figure that counts towards verified capacity.
+ */
 export interface CapacityProvider {
+  id: string;
   slug: string;
-  name?: string;
+  name: string;
   enabled: boolean;
-  verifiedDailyCapacity: number;
+  hasCredential: boolean;
+  healthStatus: HealthStatus;
+  dailyLimit: number | null;
+  sentToday: number;
   remainingToday: number | null;
-  estimatedMonthlyCostUsd: number;
+  monthlyLimit: number | null;
+  sentThisMonth: number;
+  remainingThisMonth: number | null;
+  rateLimitPerMinute: number | null;
+  availableToday: number;
+  capacitySource: 'local_limit' | 'documented_quota' | 'unknown';
+  /** Microsoft only: documented limits, never counted as capacity. */
+  referenceLimits: MicrosoftReferenceLimits | null;
+  throttleUntil: string | null;
+  throttleReason: string | null;
+  verifiedAt: string | null;
 }
 
 export interface Capacity {
@@ -162,6 +231,8 @@ export interface Capacity {
   budgetUsd: number;
   estimatedMonthlyCostUsd: number;
   providers: CapacityProvider[];
+  /** `null` when no Microsoft provider is enabled. */
+  microsoftAggregate?: MicrosoftAggregate | null;
   notes: string[];
 }
 

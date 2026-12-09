@@ -5,7 +5,31 @@ export function getHashPath(): string {
   if (typeof window === 'undefined') return '/';
   const raw = window.location.hash.replace(/^#/, '');
   if (!raw) return '/';
-  return raw.startsWith('/') ? raw : `/${raw}`;
+  // A query string may ride along in the hash (`#/providers?microsoft=...`);
+  // it belongs to the page, not to the route match.
+  const path = raw.split('?')[0] ?? '';
+  if (!path) return '/';
+  return path.startsWith('/') ? path : `/${path}`;
+}
+
+/** Read the query string carried inside the hash route. */
+export function getHashQuery(): URLSearchParams {
+  if (typeof window === 'undefined') return new URLSearchParams();
+  const raw = window.location.hash.replace(/^#/, '');
+  const index = raw.indexOf('?');
+  return new URLSearchParams(index >= 0 ? raw.slice(index + 1) : '');
+}
+
+/** Drop the query string from the current hash route, keeping the path. */
+export function clearHashQuery(): void {
+  if (typeof window === 'undefined') return;
+  const path = getHashPath();
+  if (!window.location.hash.includes('?')) return;
+  window.history.replaceState(
+    null,
+    '',
+    `${window.location.pathname}${window.location.search}#${path}`,
+  );
 }
 
 /** Navigate to a hash route (`/contacts` → `#/contacts`). */

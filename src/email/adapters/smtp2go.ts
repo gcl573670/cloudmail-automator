@@ -31,6 +31,7 @@ export const smtp2goAdapter: ProviderAdapter = {
     supportsListUnsubscribe: true,
     supportsTags: false,
     supportsBatching: false,
+    supportsBulkMarketing: true,
     documentedDailyQuota: null,
     quotaSource: 'user_configured',
     notes: [

@@ -2,7 +2,8 @@
 
 Threat model and countermeasures for CloudMail Automator. Everything below is
 implemented in code and covered by the test suite (`tests/workers/auth.test.ts`,
-`tests/workers/webhooks.test.ts`, `tests/workers/unsubscribe.test.ts`).
+`tests/workers/webhooks.test.ts`, `tests/workers/unsubscribe.test.ts`,
+`tests/workers/microsoft.test.ts`).
 
 ---
 
@@ -60,8 +61,43 @@ so their budgets stay independent.
   the dashboard exposes only `secretRef` + `hasCredential`, never a value.
 - GitHub Actions receives secrets from the repository secret store and only
   pushes values that are present — the workflow output never echoes them.
+- Microsoft 365 uses `MS_CLIENT_ID` / `MS_CLIENT_SECRET` (Entra app) and
+  `MS_SMTP_USERNAME` / `MS_SMTP_PASSWORD` (SMTP AUTH transport), all Worker
+  secrets. The client secret and the mailbox password are never returned by
+  any endpoint, never logged and never stored in `providers.config`.
 
-## 5. Webhook verification (fail-closed)
+## 5. Microsoft 365 OAuth (delegated connections)
+
+- **Tokens are encrypted at rest.** Access and refresh tokens live in
+  `provider_oauth_tokens` as AES-256-GCM payloads (`v1.<iv>.<ciphertext>`)
+  under a key derived from `SESSION_SECRET` (`src/microsoft/crypto.ts`). A
+  database dump alone cannot be replayed against Microsoft Graph.
+- **Single-use `state` is the CSRF proof.** The callback route
+  (`GET /api/providers/microsoft/callback`) is registered _before_ the session
+  middleware because Microsoft performs a top-level browser redirect with no
+  cookie. The `state` value is a 64-hex random token bound to the
+  administrator who started the flow, stored in `oauth_states` with a
+  10-minute TTL, and consumed **exactly once** before the authorization code
+  is exchanged — a replayed, forged or expired state fails before any network
+  call. Every other route in the provider router still requires a session.
+- **States are swept** by the cleanup cron (`purgeExpiredOAuthStates`), so a
+  dangling state cannot be replayed later.
+- **No token in URLs or responses.** The connect endpoint returns only
+  `authorizeUrl`, `redirectUri` and `expiresInSeconds`; tokens are written
+  server-side by the callback and exposed only as `oauth.account` /
+  `oauth.connectedAt` metadata.
+- **Minimal scopes**: `offline_access Mail.Send User.Read` — nothing broader
+  is requested.
+- **Disconnect deletes the tokens** and voids the stored verification, so a
+  revoked connection cannot keep sending.
+- **Client-supplied config cannot forge verification.** `PATCH
+/api/providers/:id` silently drops `microsoftVerification` and `oauth`; only
+  the server-side verification run can write them.
+- **Failures are honest**: a revoked/refresh-expired grant becomes
+  `reconnect_required` (no infinite retry loop), and Graph `401` after a
+  forced refresh is a permanent `auth_failed`.
+
+## 6. Webhook verification (fail-closed)
 
 - **Brevo** — `X-Signature` must equal HMAC-SHA256 of the raw body with
   `BREVO_WEBHOOK_SECRET` (hex _or_ base64url encoding of the same keyed
@@ -76,7 +112,7 @@ so their budgets stay independent.
   are harmless, and events are applied later by the reconcile cron so a slow
   provider can never block the webhook response.
 
-## 6. Unsubscribe tokens
+## 7. Unsubscribe tokens
 
 - Signed (`SESSION_SECRET`) payload `contactId.expiry`, 30-day TTL,
   verified in constant time.
@@ -85,7 +121,7 @@ so their budgets stay independent.
 - The public landing page (`GET /u/:token`) is served with
   `noindex, nofollow` and never executes untrusted content.
 
-## 7. Compliance invariants (enforced in code, tested)
+## 8. Compliance invariants (enforced in code, tested)
 
 1. An import without documented consent creates **`pending`** contacts —
    pending contacts are never emailed.
@@ -98,7 +134,7 @@ so their budgets stay independent.
 5. Consent trail (`consent_records`) and audit log (`audit_logs`) are
    append-only; no API surface edits or deletes them.
 
-## 8. Input handling & output safety
+## 9. Input handling & output safety
 
 - All request bodies are validated with zod before touching the database.
 - Template HTML is sanitised on write (scripts, event handlers and
@@ -111,7 +147,7 @@ so their budgets stay independent.
 - Error envelopes never leak stack traces; provider errors are normalised
   to machine codes.
 
-## 9. Audit logging
+## 10. Audit logging
 
 Every sensitive action writes `audit_logs`: sign-ins, setup, contact/list/
 template/campaign CRUD, imports, exports, suppressions, activation, pause/
@@ -120,7 +156,7 @@ asset uploads, cron runs. Entries carry actor, target, metadata and client IP,
 and are visible at `GET /api/audit`. Failures to write an audit entry never
 break the operation (logged, not thrown).
 
-## 10. Known trade-offs
+## 11. Known trade-offs
 
 - **PBKDF2 iteration count vs. CPU budget.** On the free plan a request gets
   10 ms of CPU. 150k iterations (~4 ms) keeps logins inside the budget; on a
@@ -132,7 +168,7 @@ break the operation (logged, not thrown).
 - **No 2FA.** Single-administrator deployments are supported by strong
   password policy, lockout and audit; TOTP would be the next addition.
 
-## 11. Reporting
+## 12. Reporting
 
 Report security issues privately to the repository owner; do not open a
 public issue for exploitable vulnerabilities.

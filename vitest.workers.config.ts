@@ -30,6 +30,13 @@ export default defineConfig({
           MAILJET_WEBHOOK_SECRET: 'test-mailjet-webhook-secret',
           // Provider credential so adapter tests can run with a mocked fetch.
           BREVO_API_KEY: 'test-brevo-api-key',
+          // Microsoft test credentials: the Graph transport needs an Entra app
+          // registration and the SMTP transport needs mailbox credentials.
+          // Nothing ever talks to Microsoft in tests — all HTTP is mocked.
+          MS_CLIENT_ID: 'test-ms-client-id',
+          MS_CLIENT_SECRET: 'test-ms-client-secret',
+          MS_SMTP_USERNAME: 'mailer@example.test',
+          MS_SMTP_PASSWORD: 'test-ms-smtp-password',
         },
       },
     }),
