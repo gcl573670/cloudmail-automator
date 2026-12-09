@@ -25,7 +25,7 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "cloudmail_db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "2bac81dc-d6e9-4f90-ae79-90423cc27d20"
 migrations_dir = "migrations"
 
 # --- R2 (template assets, uploads, exports) -----------------------------------
@@ -37,7 +37,7 @@ bucket_name = "cloudmail-assets"
 # KV is intentionally used only for low-frequency flags, never for hot data.
 [[kv_namespaces]]
 binding = "FLAGS"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "2c542e01b22f49418f1a4a7313412b78"
 
 # --- Cloudflare Queues (OPTIONAL) --------------------------------------------
 # The durable job queue lives in D1 by default so the platform works on the
@@ -57,7 +57,7 @@ id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
 # --- Non-secret configuration -------------------------------------------------
 [vars]
 ENVIRONMENT = "production"
-APP_URL = "https://REPLACE_WITH_YOUR_WORKER_DOMAIN"
+APP_URL = "https://cloudmail-automator.ma69903746.workers.dev"
 # Local safety limits (never exceed verified provider capacity).
 TARGET_DAILY_SEND_LIMIT = "3000"
 MAX_DAILY_SEND_LIMIT = "6000"
