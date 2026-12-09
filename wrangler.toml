@@ -1,0 +1,77 @@
+# ------------------------------------------------------------------------------
+# CloudMail Automator — Cloudflare Worker configuration
+#
+# IMPORTANT: never put secrets in this file. Use `wrangler secret put <NAME>`
+# or the Cloudflare dashboard "Settings -> Variables and Secrets".
+# See docs/DEPLOYMENT.md for the full checklist.
+# ------------------------------------------------------------------------------
+
+name = "cloudmail-automator"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# --- Static assets (the React dashboard) -------------------------------------
+# The dashboard is built into apps/dashboard/dist and served by the same Worker.
+[assets]
+directory = "./apps/dashboard/dist"
+binding = "ASSETS"
+# Only API routes are handled by the Worker itself; everything else is served
+# as static assets with SPA fallback (React Router handles client routes).
+run_worker_first = ["/api/*"]
+not_found_handling = "single-page-application"
+
+# --- D1 (serverless SQLite) ---------------------------------------------------
+[[d1_databases]]
+binding = "DB"
+database_name = "cloudmail_db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# --- R2 (template assets, uploads, exports) -----------------------------------
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "cloudmail-assets"
+
+# --- KV (tiny, rarely-read runtime flags such as global pause) ----------------
+# KV is intentionally used only for low-frequency flags, never for hot data.
+[[kv_namespaces]]
+binding = "FLAGS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# --- Cloudflare Queues (OPTIONAL) --------------------------------------------
+# The durable job queue lives in D1 by default so the platform works on the
+# free plan with no extra bindings. If your plan supports Queues, uncomment the
+# block below and set QUEUE_MODE="cloudflare" in the environment variables to
+# use Cloudflare Queues as an additional dispatch trigger.
+#
+# [[queues.producers]]
+# binding = "CAMPAIGN_QUEUE"
+# queue = "cloudmail-dispatch"
+#
+# [[queues.consumers]]
+# queue = "cloudmail-dispatch"
+# max_retries = 3
+# dead_letter_queue = "cloudmail-dispatch-dlq"
+
+# --- Non-secret configuration -------------------------------------------------
+[vars]
+ENVIRONMENT = "production"
+APP_URL = "https://REPLACE_WITH_YOUR_WORKER_DOMAIN"
+# Local safety limits (never exceed verified provider capacity).
+TARGET_DAILY_SEND_LIMIT = "3000"
+MAX_DAILY_SEND_LIMIT = "6000"
+# "d1" (default, free-plan friendly) or "cloudflare" (requires Queues).
+QUEUE_MODE = "d1"
+# Jobs claimed per /api/cron/process invocation.
+PROCESS_BATCH_SIZE = "25"
+# Maximum delivery attempts per recipient before permanent failure.
+MAX_DELIVERY_ATTEMPTS = "4"
+
+# --- Observability ------------------------------------------------------------
+[observability]
+enabled = true
+
+# --- Local development --------------------------------------------------------
+# `wrangler dev` reads non-secret local values from `.dev.vars` (git-ignored).
+# See `.env.example` for the list of supported local variables.

@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, lint & test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        # --legacy-peer-deps: the local install requires it (arborist peer-edge
+        # resolution), so CI mirrors the exact same resolution behaviour.
+        run: npm ci --legacy-peer-deps
+
+      - name: Typecheck (worker, tests, dashboard)
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Worker tests (Workers runtime, mocked providers — no real sends)
+        run: npm run test:workers
+
+      - name: Dashboard tests
+        run: npm run test:dashboard
+
+      - name: Build dashboard
+        run: npm run build
+
+      - name: Worker bundle dry-run
+        # Fails if wrangler.toml or the Worker bundle is invalid, without deploying.
+        run: npm run deploy:dry-run

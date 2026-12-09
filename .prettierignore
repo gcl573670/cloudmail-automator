@@ -1,0 +1,6 @@
+dist/
+dist-worker/
+node_modules/
+apps/dashboard/dist/
+coverage/
+package-lock.json

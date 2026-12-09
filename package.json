@@ -1,0 +1,50 @@
+{
+  "name": "cloudmail-automator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Serverless, free-tier oriented email campaign management platform built on Cloudflare Workers.",
+  "license": "UNLICENSED",
+  "workspaces": [
+    "apps/dashboard"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "npm run build --workspace @cloudmail/dashboard",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run --config vitest.config.ts",
+    "test:workers": "vitest run --config vitest.workers.config.ts",
+    "test:watch": "vitest --config vitest.workers.config.ts",
+    "test:all": "npm run test:workers && npm run test:dashboard",
+    "test:dashboard": "npm run test --workspace @cloudmail/dashboard",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/tsconfig.json && npm run typecheck --workspace @cloudmail/dashboard",
+    "db:migrate:local": "wrangler d1 migrations apply cloudmail_db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply cloudmail_db --remote",
+    "db:seed:local": "wrangler d1 execute cloudmail_db --local --file ./scripts/seed-local.sql",
+    "deploy": "npm run build && wrangler deploy",
+    "deploy:dry-run": "wrangler deploy --dry-run --outdir dist-worker",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "hono": "^5.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "@eslint/js": "^9.0.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.0.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.10.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^4.1.0",
+    "wrangler": "^4.171.1"
+  }
+}

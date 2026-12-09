@@ -1,0 +1,98 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, migrate & deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Worker tests
+        run: npm run test:workers
+
+      - name: Build dashboard
+        run: npm run build
+
+      # Deploys are only attempted when the repository has been provisioned with
+      # Cloudflare credentials. Without them the job warns and stops here —
+      # it never pretends that a deployment happened.
+      - name: Check Cloudflare credentials
+        id: creds
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not configured. Skipping deploy. See docs/DEPLOYMENT.md."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Apply D1 migrations (remote)
+        if: steps.creds.outputs.available == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 migrations apply cloudmail_db --remote
+
+      - name: Deploy Worker + dashboard assets
+        if: steps.creds.outputs.available == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+
+      - name: Set Worker secrets
+        if: steps.creds.outputs.available == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SETUP_ADMIN_TOKEN: ${{ secrets.SETUP_ADMIN_TOKEN }}
+        run: |
+          # Secrets are pushed individually and only when present in the repo's
+          # secret store; wrangler is never given a value read from the repo.
+          put_secret () {
+            name="$1"; value="$2"
+            if [ -z "$value" ]; then
+              echo "::notice::Secret $name is not configured in GitHub; skipping."
+              return 0
+            fi
+            printf '%s' "$value" | npx wrangler secret put "$name"
+          }
+          put_secret SESSION_SECRET "$SESSION_SECRET"
+          put_secret CRON_SECRET "$CRON_SECRET"
+          put_secret SETUP_ADMIN_TOKEN "$SETUP_ADMIN_TOKEN"

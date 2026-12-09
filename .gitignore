@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Build output
+dist/
+build/
+dist-worker/
+apps/dashboard/dist/
+.wrangler/
+.mf/
+*.tsbuildinfo
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+.env.local
+.dev.vars
+.dev.vars.*
+
+# Cloudflare / Wrangler state
+.wrangler/
+.turbo/
+
+# Logs & coverage
+logs/
+*.log
+npm-debug.log*
+coverage/
+.nyc_output/
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+test-results/
+playwright-report/
