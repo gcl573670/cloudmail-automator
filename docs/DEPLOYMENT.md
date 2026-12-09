@@ -100,7 +100,7 @@ Repository secrets to configure for deployment:
 
 1. Visit `https://<your-worker>/` → setup page.
 2. Provide `SETUP_ADMIN_TOKEN`, an admin email and a strong password
-   (PBKDF2-SHA256, 150,000 iterations).
+   (PBKDF2-SHA256, 100,000 iterations — the Workers runtime maximum).
 3. Add a provider credential (`wrangler secret put BREVO_API_KEY`), enable the
    provider in **Providers**, set its **local daily limit** to match your
    account tier — until you do, its verified capacity is `0`.
@@ -114,7 +114,8 @@ Repository secrets to configure for deployment:
 
 ## 6. Free-plan operational limits
 
-- **10 ms CPU per request** — PBKDF2 runs at 150k iterations (~4 ms);
+- **10 ms CPU per request** — PBKDF2 runs at 100k iterations (~3 ms, also the
+  runtime's hard iteration cap);
   cron batches are small (`PROCESS_BATCH_SIZE = 25`).
 - **D1** — the durable queue, rate limiter and audit log all live here;
   strong consistency, no extra bindings.

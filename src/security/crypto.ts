@@ -4,17 +4,26 @@
  * Design notes
  * ------------
  * * Passwords use PBKDF2-HMAC-SHA256 via the platform WebCrypto API (native,
- *   no dependency, available in workerd). The iteration count is configurable
- *   because Cloudflare Workers' free plan caps a request at 10 ms of CPU time;
- *   the default is chosen to stay inside that budget while still being a real
- *   work factor. See docs/SECURITY.md for the trade-off discussion.
+ *   no dependency, available in workerd). The runtime hard-caps PBKDF2 at
+ *   100,000 iterations (`deriveBits` throws `NotSupportedError` above that),
+ *   and the free plan caps a request at 10 ms of CPU time — the default is
+ *   the maximum the runtime accepts, which also fits the CPU budget. See
+ *   docs/SECURITY.md for the trade-off discussion.
  * * Session ids and CSRF tokens are stored only as SHA-256 digests, so a
  *   database leak cannot be replayed as a live session.
  * * Comparison of secrets always uses a constant-time path.
  */
 
-/** Default PBKDF2 iterations. ~4 ms of CPU on the Workers runtime. */
-export const DEFAULT_PBKDF2_ITERATIONS = 150_000;
+/**
+ * Default PBKDF2 iterations.
+ *
+ * Hard limit: the Workers runtime rejects iteration counts above 100,000 with
+ * `NotSupportedError: Pbkdf2 failed: iteration counts above 100000 are not
+ * supported`, so 100,000 is the strongest work factor the platform allows —
+ * regardless of plan or CPU budget. (~3 ms of CPU, inside the free plan's
+ * 10 ms request budget.)
+ */
+export const DEFAULT_PBKDF2_ITERATIONS = 100_000;
 
 const encoder = new TextEncoder();
 

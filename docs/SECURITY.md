@@ -9,12 +9,14 @@ implemented in code and covered by the test suite (`tests/workers/auth.test.ts`,
 
 ## 1. Authentication
 
-- **Password hashing** — PBKDF2-HMAC-SHA256, 150,000 iterations, 16-byte
+- **Password hashing** — PBKDF2-HMAC-SHA256, 100,000 iterations, 16-byte
   random salt, via the platform WebCrypto API (no dependency, native in
   workerd). Stored format: `pbkdf2-sha256$iterations$salt$hash`.
-  150k iterations ≈ 4 ms on the Workers runtime, chosen to stay inside the
-  free plan's 10 ms CPU/request budget while still being a real work factor.
-  See the trade-off discussion below.
+  100k iterations ≈ 3 ms on the Workers runtime and is the **maximum the
+  runtime accepts** — `crypto.subtle.deriveBits` throws
+  `NotSupportedError: iteration counts above 100000 are not supported`
+  (observed in production; this cap also keeps hashing inside the free
+  plan's 10 ms CPU/request budget). See the trade-off discussion below.
 - **Login hardening** — identical response for unknown user vs. wrong
   password (`Invalid email or password.`), per-IP limit 20/15 min, per-email
   limit 5/15 min, `failed_logins` counter with `locked_until` lockout.
@@ -159,10 +161,15 @@ break the operation (logged, not thrown).
 ## 11. Known trade-offs
 
 - **PBKDF2 iteration count vs. CPU budget.** On the free plan a request gets
-  10 ms of CPU. 150k iterations (~4 ms) keeps logins inside the budget; on a
-  paid plan with more CPU you can raise `DEFAULT_PBKDF2_ITERATIONS` — the
-  stored format already carries the iteration count, so old hashes keep
-  verifying.
+  10 ms of CPU, and the runtime independently hard-caps PBKDF2 at 100,000
+  iterations — above that `deriveBits` throws `NotSupportedError`. The default
+  is therefore exactly 100k (~3 ms), the strongest work factor the platform
+  allows on any plan. Raising it further would require a different KDF (e.g.
+  Argon2 via WebAssembly). The stored format carries the iteration count, so
+  parameters can change without invalidating existing credentials — but note a
+  hash created _above_ the runtime cap cannot be verified on this runtime at
+  all (verification fails closed). No such hashes exist here: the cap was
+  found during first-run setup, before any user was created.
 - **Rate limiting is per-IP.** Behind shared NATs legitimate users share a
   budget; limits are set generously for humans and fatal for scripts.
 - **No 2FA.** Single-administrator deployments are supported by strong
