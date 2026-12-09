@@ -14,7 +14,7 @@ import {
  *
  * API reference: https://resend.com/docs/api-reference/emails/send-email
  * Auth: `Authorization: Bearer <key>`. Response contains `id`.
- * Health: `GET https://api.resend.com/api_keys` (200 = credentials valid).
+ * Health: `GET https://api.resend.com/api-keys` (200 = credentials valid).
  */
 const RESEND_BASE = 'https://api.resend.com';
 
@@ -76,7 +76,7 @@ export const resendAdapter: ProviderAdapter = {
 
   async checkHealth(ctx: HealthCheckContext): Promise<HealthResult> {
     const outcome = await callProviderApi({
-      url: `${RESEND_BASE}/api_keys`,
+      url: `${RESEND_BASE}/api-keys`,
       method: 'GET',
       headers: { authorization: `Bearer ${ctx.credential}` },
       fetchImpl: ctx.fetchImpl,
